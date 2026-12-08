@@ -6,10 +6,10 @@
 // stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync, readdirSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier, DossierError, DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES } from './vendor/makefun-game.ts';
+import { buildDossier, DossierError } from './vendor/makefun-game.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
@@ -43,7 +43,29 @@ if (dossier !== undefined) {
   if (!validation.ok) {
     for (const problem of validation.problems) console.error(`  hand-in: ${problem}`);
     process.exitCode = 1;
+  } else {
+    console.log(summarizeDossier(join(out, 'dossier.json')));
   }
+}
+
+// ---- dossier summary: what the judge will actually read ----
+
+/** One line per source file the dossier carries, read from the dossier itself. */
+function summarizeDossier(dossierPath: string): string {
+  const parsed = JSON.parse(readFileSync(dossierPath, 'utf8')) as { text?: string };
+  const text = parsed.text ?? '';
+  const heading = /^### (.+) \((\d+) lines, (\d+) bytes\)$/gm;
+  const lines: string[] = [];
+  let totalBytes = 0;
+  let match: RegExpExecArray | null;
+  while ((match = heading.exec(text)) !== null) {
+    totalBytes += Number(match[3]);
+    lines.push(`  source: ${match[1]} (${match[2]} lines, ${match[3]} bytes)`);
+  }
+  return [
+    `dossier sources (${lines.length} files, ${totalBytes.toLocaleString('en-US')} bytes):`,
+    ...lines,
+  ].join('\n');
 }
 
 // ---- hand-in validation: the caps the scorer enforces, checked locally ----
@@ -74,11 +96,10 @@ function validateHandIn(outDir: string): { gameFiles: number; shots: number; ok:
   if (shots.length < 3 || shots.length > 4) problems.push(`screenshots/ has ${shots.length} images (need 3 or 4)`);
   for (const name of shots) {
     const bytes = statSync(join(shotsDir, name)).size;
-    if (bytes > DOSSIER_MAX_BYTES / 6) problems.push(`screenshots/${name} is ${bytes} bytes (max 256 KiB)`);
+    if (bytes > 262144) problems.push(`screenshots/${name} is ${bytes} bytes (max 256 KiB)`);
     if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/.test(name)) problems.push(`screenshots/${name}: bad name`);
   }
   const dossierBytes = statSync(join(outDir, 'dossier.json')).size;
   if (dossierBytes > 1572864) problems.push(`dossier.json is ${dossierBytes} bytes (max 1.5 MiB)`);
-  void DOSSIER_MAX_IMAGES;
   return { gameFiles, shots: shots.length, ok: problems.length === 0, problems };
 }
